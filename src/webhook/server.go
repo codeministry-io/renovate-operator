@@ -32,6 +32,16 @@ type Server struct {
 	server           *http.Server
 	installationSets client.Client
 	policy           policy.Policy
+	// operator-wide trigger events for jobs that leave
+	// spec.webhook.triggerOnEvent unset; nil means the default events
+	triggerEvents *api.WebhookTriggerEvents
+}
+
+// WithTriggerEvents sets the trigger events for jobs that leave
+// spec.webhook.triggerOnEvent unset.
+func (s *Server) WithTriggerEvents(events api.WebhookTriggerEvents) *Server {
+	s.triggerEvents = &events
+	return s
 }
 
 // webhookProcessingTimeout bounds how long a delivery is processed once received, whether or
@@ -141,7 +151,7 @@ func (s *Server) runRenovate(w http.ResponseWriter, r *http.Request) {
 	if all {
 		jobId, err = AuthenticateJobForAllProjects(ctx, s.manager, namespace, jobName, checker)
 	} else {
-		jobId, err = FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+		jobId, _, err = FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
 	}
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))

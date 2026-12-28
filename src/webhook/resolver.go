@@ -19,6 +19,10 @@ var ErrNoMatchingJob = errors.New("no matching renovate job found")
 // ErrAuthenticationFailed is returned when candidates were found but none passed authentication.
 var ErrAuthenticationFailed = errors.New("authentication failed")
 
+// ErrCredentialCheckFailed is returned when no candidate could be checked, e.g. because its
+// webhook secret could not be read. A definite mismatch on any candidate is ErrAuthenticationFailed.
+var ErrCredentialCheckFailed = errors.New("credential check failed")
+
 // AuthChecker validates a credential against a specific RenovateJob.
 type AuthChecker func(ctx context.Context, jobId crdmanager.RenovateJobIdentifier) (bool, error)
 
@@ -39,12 +43,11 @@ type credentialValidator interface {
 // namespace and jobName are optional filters; pass empty string to skip each filter.
 // The function lists all RenovateJobs, applies filters, then tries to authenticate against each
 // candidate: jobs with authentication disabled pass automatically; jobs with authentication enabled
-// require checker to return true. Returns the first authenticated candidate.
+// require checker to return true. Returns the first authenticated candidate and its effective spec
+// (the stored spec if its templateRef can't be resolved).
 //
 // Returns ErrNoMatchingJob when no job matches the filters, ErrAuthenticationFailed when
-// candidates exist but none pass authentication. When a checker failed with an error rather
-// than a mismatch (e.g. the webhook secret could not be read), the returned error still
-// matches ErrAuthenticationFailed but also wraps that cause, so it shows up in the logs.
+// candidates exist but none pass authentication, ErrCredentialCheckFailed when every check errored.
 func FindAndAuthenticateJob(
 	ctx context.Context,
 	manager jobLister,
@@ -52,23 +55,25 @@ func FindAndAuthenticateJob(
 	jobName string,
 	project string,
 	checker AuthChecker,
-) (crdmanager.RenovateJobIdentifier, error) {
+) (crdmanager.RenovateJobIdentifier, *api.RenovateJob, error) {
 	jobs, err := manager.ListEffectiveRenovateJobsFull(ctx)
 	if err != nil {
-		return crdmanager.RenovateJobIdentifier{}, err
+		return crdmanager.RenovateJobIdentifier{}, nil, err
 	}
 
 	candidates := filterCandidates(ctx, manager, jobs, namespace, jobName, project)
 	if len(candidates) == 0 {
-		return crdmanager.RenovateJobIdentifier{}, ErrNoMatchingJob
+		return crdmanager.RenovateJobIdentifier{}, nil, ErrNoMatchingJob
 	}
 
 	var checkErrs []error
-	for _, job := range candidates {
+	mismatched := false
+	for i := range candidates {
+		job := candidates[i]
 		id := crdmanager.RenovateJobIdentifier{Name: job.Name, Namespace: job.Namespace}
 
 		if job.Spec.Webhook.Authentication == nil || !job.Spec.Webhook.Authentication.Enabled {
-			return id, nil
+			return id, &job, nil
 		}
 		if checker == nil {
 			continue
@@ -79,15 +84,26 @@ func FindAndAuthenticateJob(
 			continue
 		}
 		if !ok {
+			mismatched = true
 			continue
 		}
-		return id, nil
+		return id, &job, nil
 	}
 
-	if len(checkErrs) > 0 {
-		return crdmanager.RenovateJobIdentifier{}, fmt.Errorf("%w: %w", ErrAuthenticationFailed, errors.Join(checkErrs...))
+	return crdmanager.RenovateJobIdentifier{}, nil, authFailure(checkErrs, mismatched)
+}
+
+// authFailure builds the error for a request no candidate authenticated. The check errors
+// are wrapped either way so their cause reaches the log.
+func authFailure(checkErrs []error, mismatched bool) error {
+	if len(checkErrs) == 0 {
+		return ErrAuthenticationFailed
 	}
-	return crdmanager.RenovateJobIdentifier{}, ErrAuthenticationFailed
+	sentinel := ErrCredentialCheckFailed
+	if mismatched {
+		sentinel = ErrAuthenticationFailed
+	}
+	return fmt.Errorf("%w: %w", sentinel, errors.Join(checkErrs...))
 }
 
 type jobGetter interface {
@@ -98,7 +114,7 @@ type jobGetter interface {
 // AuthenticateJobForAllProjects authenticates a request against the RenovateJob
 // namespace/jobName, looked up exactly. Its webhook must be enabled and, unlike
 // FindAndAuthenticateJob, must have authentication enabled, since one request reaches every
-// project of the job. Returns ErrNoMatchingJob or ErrAuthenticationFailed (wrapping the cause).
+// project of the job. Returns ErrNoMatchingJob, ErrAuthenticationFailed or ErrCredentialCheckFailed.
 func AuthenticateJobForAllProjects(
 	ctx context.Context,
 	manager jobGetter,
@@ -126,7 +142,7 @@ func AuthenticateJobForAllProjects(
 	id := crdmanager.RenovateJobIdentifier{Name: jobName, Namespace: namespace}
 	ok, err := checker(ctx, id)
 	if err != nil {
-		return crdmanager.RenovateJobIdentifier{}, fmt.Errorf("%w: %s/%s: %w", ErrAuthenticationFailed, namespace, jobName, err)
+		return crdmanager.RenovateJobIdentifier{}, fmt.Errorf("%w: %s/%s: %w", ErrCredentialCheckFailed, namespace, jobName, err)
 	}
 	if !ok {
 		return crdmanager.RenovateJobIdentifier{}, ErrAuthenticationFailed
@@ -199,7 +215,9 @@ func buildAuthCheckerFromRequest(r *http.Request, body []byte, manager credentia
 		token := authHeader
 		if strings.HasPrefix(authHeader, "Bearer ") {
 			parts := strings.SplitN(authHeader, " ", 2)
-			token = strings.TrimSpace(parts[1])
+			// Trim only the ASCII whitespace HTTP allows around a value: strings.TrimSpace would also strip
+			// Unicode whitespace and turn "Bearer <U+00A0>" into an empty token.
+			token = strings.Trim(parts[1], " \t")
 		}
 		t := token
 		return func(ctx context.Context, jobId crdmanager.RenovateJobIdentifier) (bool, error) {

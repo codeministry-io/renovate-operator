@@ -63,6 +63,7 @@ Non-obvious rules that silently break security or state if skipped:
 - Secrets read at a caller-chosen key (i.e. not Renovate's well-known token names) require the `api.LabelAllowRef` label and a `Policy.ValidateReferencedSecret` call before any key is read.
 - New URL-valued spec fields need a check in `Policy.ValidateJobDestinations`; host matching is exact, no wildcards or subtrees.
 - New label/annotation/finalizer keys go in `api/v1alpha1` (`well_known_labels.go`/`annotation_key_constants.go`) and must be added to `ownedKeys` in `well_known_labels_test.go`.
+- In cluster-wide mode the operator's CRD permissions are split across three ClusterRoles in `charts/renovate-operator/templates/clusterrole/`, each defined once and bound to the operator: `clusterrole-read.yaml` (get/list/watch on every CRD, aggregated into view), `clusterrole-write.yaml` (writes on user-authored kinds, aggregated into edit) and `clusterrole.yaml` (operator-only writes: operator-owned kinds like RenovateProjects, `/status`, `/finalizers`). A new CRD goes into read, into write or operator-only depending on who authors it, and, if namespaced, into `templates/role/role.yaml` (every verb the operator itself uses, read and write combined, for `rbac.ownNamespaceOnly`). Never put write verbs in the read role, nor subresources or operator-owned kinds in the write role (sole exception: `patch` on RenovateProjects, for the schedule annotation trigger).
 - Every new `values.yaml` key needs a matching entry in `charts/renovate-operator/values.schema.json` (`additionalProperties: false` throughout) or installs reject it.
 - ConfigMaps/Secrets read by key from a spec bypass the informer cache (`main.go`'s `DisableFor`) — fetch live, don't assume they're cached.
 
@@ -72,6 +73,6 @@ Non-obvious rules that silently break security or state if skipped:
 
 ## Verification
 
-Run `just check` before finishing (regenerates CRDs, lints, unit tests,  Helm unit tests). Run `just generate` alone after changing CRD types or well-known keys. Run `just test-ui` (only when `src/static` changed — browser tests, needs Chromium).
+Run `just check` before finishing (regenerates CRDs, lints, unit tests, integration tests, Helm unit tests). Run `just generate` alone after changing CRD types or well-known keys. Run `just test-ui` (only when `src/static` changed — browser tests, needs Chromium).
 
 Keep the directory map and invariants above in sync with the code as it changes; put design rationale in `docs/`, not here.

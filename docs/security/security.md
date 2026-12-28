@@ -25,15 +25,17 @@ including a compromised CI token that commits to a GitOps repository.
 | 2 | **Persistent event and token exfiltration** | `spec.webhook.baseUrl` | written onto **your repositories'** webhooks as the delivery URL. The platform then posts every repository event there, and on GitLab, Gitea and Forgejo the webhook auth token too, in cleartext. It keeps working after the RenovateJob is fixed or deleted |
 | 3 | **Arbitrary secret read** | `spec.webhook.sync.secretRef`, `spec.webhook.authentication.secretRef`, `spec.githubAppReference` | these name a secret **and a key**, and the operator reads them with its own credentials, so any value in the namespace, not just the ones the writer could read. Combine with 1 and it leaves the cluster |
 | 4 | **ServiceAccount impersonation** | `spec.serviceAccount.name` | runs the Renovate pod as any ServiceAccount in the namespace. In the operator's own namespace that includes the operator's, which can read secrets cluster-wide |
-| 5 | **Node escape** | `spec.extraVolumes[*].hostPath`, `securityContext.privileged`, `allowPrivilegeEscalation` | the node filesystem, and with it kubelet credentials and every secret on that node |
-| 6 | **Arbitrary code execution** | `spec.image`, `spec.extraEnv`, `spec.renovateConfig` | any image. Note that pinning the image does not close this: the official Renovate image is a Node runtime, `spec.renovateConfig` supplies an executable JavaScript config file as a first-class field, and `RENOVATE_CONFIG_FILE` in `spec.extraEnv` can point at one from any mounted volume |
-| 7 | **Namespace secret mounts** | `spec.extraEnvFrom`, `spec.extraVolumes` | mounts any secret in the namespace into the Renovate pod. This is the *documented feature set* (it is how SSH keys and CA certificates get in) and is equivalent to what `create pods` already grants |
+| 5 | **Node escape** | `spec.extraVolumes[*].hostPath`, `securityContext.privileged`, `allowPrivilegeEscalation`, `spec.initContainers[*].securityContext.{privileged,allowPrivilegeEscalation}` | the node filesystem, and with it kubelet credentials and every secret on that node |
+| 6 | **Arbitrary code execution** | `spec.image`, `spec.initContainers[*].image`, `spec.extraEnv`, `spec.renovateConfig` | any image. Note that pinning the image does not close this: the official Renovate image is a Node runtime, `spec.renovateConfig` supplies an executable JavaScript config file as a first-class field, and `RENOVATE_CONFIG_FILE` in `spec.extraEnv` can point at one from any mounted volume |
+| 7 | **Namespace secret mounts** | `spec.extraEnvFrom`, `spec.extraVolumes`, `spec.initContainers[*].env`, `spec.initContainers[*].envFrom` | mounts any secret in the namespace into the Renovate pod. This is the *documented feature set* (it is how SSH keys and CA certificates get in) and is equivalent to what `create pods` already grants |
 | 8 | **UI link phishing** | `spec.provider.publicEndpoint` | attacker-controlled links rendered as dashboard and PR links under the operator's own UI |
+| 9 | **Operator Valkey credentials** | any RenovateJob, with Valkey configured and `config.forwardCacheToJobs: true` (the default) | every run gets a Secret in the job's namespace holding the operator's Valkey URL, credentials included. Only the database index differs between the cache, the UI session store and the log store, so the same login reads every namespace's Renovate logs and can replay another user's stored UI session |
+| 10 | **Webhook event hijack** | `spec.webhook` with `authentication.enabled: false`, plus discovery that lists someone else's repository | a delivery without `namespace`/`job` query parameters (GitHub App webhooks, hooks configured by hand) goes to the first matching job that does not authenticate, so another namespace's job can stop receiving events for its own repositories. Hooks the operator syncs always carry both parameters and are not affected |
 
 Vectors 1-4 are the ones worth understanding properly, because they are **not** equivalent to
 `create pods`: they use the *operator's* identity to reach things the caller could not reach directly,
 and 2 keeps doing so after the fact. 5-7 are pod-level, and anyone who can already create a pod in
-that namespace has them anyway.
+that namespace has them anyway. 9 and 10 reach beyond the writer's namespace whatever else they hold.
 
 ## Choosing a mitigation
 
@@ -46,6 +48,46 @@ The most complete answer, and the one to reach for first. Every vector above col
 `create`/`patch` on `renovatejobs` is held only by people you would trust with the operator's
 ServiceAccount, because that is effectively what the permission grants.
 
+**What the chart grants by default.** It aggregates the operator's resources into the built-in
+user-facing ClusterRoles:
+
+| Built-in role | Gets on RenovateJobs, GitHubAppInstallationSets, job templates | Value |
+|---|---|---|
+| `view` | `get`/`list`/`watch` (RenovateProjects too) | `rbac.aggregateToView` |
+| `edit`, `admin` | the above, plus `create`/`update`/`patch`/`delete`/`deletecollection`, and `patch` alone on RenovateProjects | `rbac.aggregateToEdit` |
+
+These are the operator's own permissions, not copies: its ClusterRole is split into `-read` and
+`-write` parts that carry the aggregation labels and are bound to the operator as well. RenovateProjects
+are created, updated and deleted only by the operator; editors get `patch` so the per-project
+[schedule annotation](../self-service/annotation-triggers.md#renovateproject-triggers) works. RBAC
+cannot limit a patch to annotations, so editors can also change a project's spec and labels, within
+their own namespace. The `/status` and `/finalizers` subresources stay operator-only and are never
+aggregated. With `rbac.ownNamespaceOnly` nothing is aggregated.
+
+The vectors above are measured against a writer who holds nothing else. A namespace editor already
+holds a lot: `edit` reads every Secret in the namespace and runs pods as any of its
+ServiceAccounts, so within that namespace it covers vectors 1 (the platform token sits in a Secret
+there), 3, 4, 6 and 7. What RenovateJob write still adds for an editor:
+
+- acting under the operator's identity: vector 2's webhooks outlive the RenovateJob, the operator
+  rather than the user appears in audit logs, and vector 8's links appear in the operator's UI;
+- UI admin on the namespace's own RenovateJobs, since the UI's access rules live in the spec;
+- the values of every ClusterRenovateJobTemplate, which any namespace may reference: inherited
+  `renovateConfig.inline` lands in a ConfigMap and `extraEnv[].value` in the pod spec, both in the
+  job's namespace;
+- vectors 9 and 10, which reach other namespaces.
+
+Write is aggregated into `edit` by default because the built-in roles are well understood and most
+of the reach is already theirs. Consequences:
+
+- `edit` or `admin` in the **operator's own namespace** is as powerful as the operator's
+  ServiceAccount, with or without this aggregation (vector 4). Bind it there only to operator
+  admins.
+- On a cluster shared by teams that should not reach each other, either close vector 9
+  (`config.forwardCacheToJobs: false`) and enable the [policy engine](#2-the-operators-built-in-policy-engine),
+  or set `rbac.aggregateToEdit: false` (the operator's `-write` role stays, without the label) and
+  grant write explicitly:
+
 ```yaml
 # RenovateJobs are cluster infrastructure: treat the permission like any other
 # privileged grant, not like an application resource.
@@ -53,12 +95,18 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: renovate-job-author
-  namespace: renovate-operator
+  namespace: my-team
 rules:
   - apiGroups: ["renovate-operator.mogenius.com"]
     resources: ["renovatejobs"]
-    verbs: ["get", "list", "watch"] # read-only for everyone else
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ```
+
+`rbac.aggregateToView: false` drops the read aggregation as well (the `-read` role stays, the
+operator needs it). Everything in a spec, including `extraEnv[].value` and `renovateConfig.inline`,
+is readable by namespace viewers, so keep credentials in Secrets via `secretRef`, `extraEnvFrom` or
+`valueFrom` ([upgrade notes](../migration/upgrade-notes.md) show how to find literal values before
+upgrading).
 
 If your RenovateJobs are applied by a GitOps controller from a repository with reviewed commits, that
 review *is* your control, and you may reasonably decide you need nothing further. Note what the
@@ -154,6 +202,8 @@ policy.
 | 6 arbitrary code execution | `allowedImages`, partial: pinning the image does not stop config-supplied code | ✅ | partial, same limit |
 | 7 namespace secret mounts | ❌ by design | ✅ | ✅ (the main reason to use one) |
 | 8 UI link phishing | `allowedHosts` | ✅ | ✅ |
+| 9 operator Valkey credentials | ❌, set `config.forwardCacheToJobs: false` | ✅ | ❌, same setting |
+| 10 webhook event hijack | ❌ | ✅ | ✅ (require `spec.webhook.authentication.enabled`) |
 
 Vector 5 is enforced by the CRD itself and is on regardless of any of these; see
 [what the CRD rejects](#rejected-outright-by-the-crd).
@@ -355,6 +405,8 @@ The API server refuses these at `kubectl apply`, and no operator setting re-enab
 | `spec.extraVolumes[*].hostPath` | mounts the node's filesystem, and with it every credential on that node |
 | `spec.securityContext.container.privileged` | equivalent to root on the host |
 | `spec.securityContext.container.allowPrivilegeEscalation` | the same, one step removed |
+| `spec.initContainers[*].securityContext.privileged` | equivalent to root on the host |
+| `spec.initContainers[*].securityContext.allowPrivilegeEscalation` | the same, one step removed |
 
 No documented Renovate use case needs any of them; see [extra-volumes.md](../configuration/extra-volumes.md) for
 what the supported volume types cover.
@@ -364,8 +416,8 @@ what the supported volume types cover.
 | Control | Default | What it bounds |
 |---|---|---|
 | `policy.allowedServiceAccounts` | `[]` (namespace default only) | `spec.serviceAccount.name`. Naming a ServiceAccount is how a job borrows another workload's identity, including the operator's own, which can read secrets |
-| `policy.allowRootUser` | `false` | `runAsUser: 0` and `runAsNonRoot: false` on either securityContext |
-| `policy.allowedImages` | the official Renovate repositories | `spec.image` |
+| `policy.allowRootUser` | `false` | `runAsUser: 0` and `runAsNonRoot: false` on `spec.securityContext` and `spec.initContainers[*].securityContext` |
+| `policy.allowedImages` | the official Renovate repositories | `spec.image` and `spec.initContainers[*].image` |
 
 ```yaml
 policy:
@@ -435,6 +487,16 @@ The operator runs Renovate pods as uid/gid 12021, non-root, with the `RuntimeDef
 profile and all capabilities dropped. `spec.securityContext` **overlays** those defaults: setting
 `fsGroup` alone changes `fsGroup` and leaves `runAsNonRoot`, the seccomp profile and the dropped
 capabilities in place. Anything you set wins; anything you omit stays hardened.
+
+### OpenShift
+
+OpenShift's `restricted-v2` SCC assigns each pod a uid and gid from the namespace's range and
+rejects pods that ask for a fixed one outside it, so uid 12021 (and the chart's uid 1000 for the
+operator itself) won't be admitted. Install the chart with `openshift: true` and the operator
+leaves `runAsUser`, `runAsGroup` and `fsGroup` unset on the job pods it creates; the chart does the
+same for the operator deployment and the CRD hook job. `runAsNonRoot`, the seccomp profile and the
+dropped capabilities stay as they are. A uid or gid you set on a RenovateJob's
+`spec.securityContext` is still used as is.
 
 ## Auditing an existing installation
 

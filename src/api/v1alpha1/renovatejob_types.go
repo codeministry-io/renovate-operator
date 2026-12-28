@@ -96,8 +96,24 @@ type RenovateJobSpec struct {
 	// Additional volume mounts for the renovate pods
 	// +kubebuilder:validation:MaxItems=64
 	ExtraVolumeMounts []corev1.VolumeMount `json:"extraVolumeMounts,omitempty"`
+	// Init containers to run before the main renovate container in discovery and executor pods.
+	// privileged and allowPrivilegeEscalation are rejected: both hand the pod a route off the node.
+	// Names must be unique and must not be renovate or discovery, the main containers' names.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(c, c.name != 'renovate' && c.name != 'discovery')",message="initContainers must not be named renovate or discovery"
+	// +kubebuilder:validation:XValidation:rule="self.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)",message="privileged initContainers are not allowed on RenovateJob pods"
+	// +kubebuilder:validation:XValidation:rule="self.all(c, !has(c.securityContext) || !has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation)",message="allowPrivilegeEscalation is not allowed on RenovateJob initContainers"
+	InitContainers []corev1.Container `json:"initContainers,omitempty"`
 	// Image pull secrets for the renovate pods
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+	// Image pull policy for the renovate containers. Defaults to the Kubernetes default
+	// (Always for :latest or untagged images, IfNotPresent otherwise)
+	// +kubebuilder:validation:Enum=Always;Never;IfNotPresent
+	// +optional
+	ImagePullPolicy corev1.PullPolicy `json:"imagePullPolicy,omitempty"`
 	// DNS Policy for the renovate pods
 	DNSPolicy corev1.DNSPolicy `json:"dnsPolicy,omitempty"`
 	// Access control for this RenovateJob in the web UI when authentication is
@@ -212,6 +228,11 @@ type GithubAppReference struct {
 	AppIdSecretKey          string `json:"appIdSecretKey"`
 	InstallationIdSecretKey string `json:"installationIdSecretKey"`
 	PemSecretKey            string `json:"pemSecretKey"`
+	// Secret holding a Renovate additional config file with hostRules, mounted
+	// read-only and passed to Renovate as RENOVATE_ADDITIONAL_CONFIG_FILE. Set
+	// by a GitHubAppInstallationSet with hostRules enabled.
+	// +optional
+	HostRulesSecretName string `json:"hostRulesSecretName,omitempty"`
 }
 
 // security context for either the pod or the container.
@@ -239,9 +260,15 @@ type RenovateWebhook struct {
 	// than the operator-wide default provides.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^https?://[^?#]+$`
-	BaseURL        string               `json:"baseUrl,omitempty"`
-	Authentication *RenovateWebhookAuth `json:"authentication,omitempty"`
-	Sync           *RenovateWebhookSync `json:"sync,omitempty"`
+	BaseURL string `json:"baseUrl,omitempty"`
+	// Platform events that trigger a Renovate run for the repository. When
+	// set, replaces the operator-wide WEBHOOK_TRIGGER_ON_EVENT setting as a
+	// whole; when unset, that setting applies (default: every pullRequest and
+	// issues event, no push or checkSuite event).
+	// +optional
+	TriggerOnEvent *WebhookTriggerEvents `json:"triggerOnEvent,omitempty"`
+	Authentication *RenovateWebhookAuth  `json:"authentication,omitempty"`
+	Sync           *RenovateWebhookSync  `json:"sync,omitempty"`
 }
 
 // configuration for syncing webhooks onto the repositories discovered for this
@@ -474,6 +501,14 @@ func (in *RenovateJobSpec) DeepCopyInto(out *RenovateJobSpec) {
 	if in.Webhook != nil {
 		out.Webhook = new(RenovateWebhook)
 		*out.Webhook = *in.Webhook
+		if in.Webhook.TriggerOnEvent != nil {
+			out.Webhook.TriggerOnEvent = &WebhookTriggerEvents{
+				PullRequest: append([]PullRequestTriggerEvent(nil), in.Webhook.TriggerOnEvent.PullRequest...),
+				Issues:      append([]IssueTriggerEvent(nil), in.Webhook.TriggerOnEvent.Issues...),
+				Push:        append([]PushTriggerEvent(nil), in.Webhook.TriggerOnEvent.Push...),
+				CheckSuite:  append([]CheckSuiteTriggerEvent(nil), in.Webhook.TriggerOnEvent.CheckSuite...),
+			}
+		}
 		if in.Webhook.Authentication != nil {
 			out.Webhook.Authentication = new(RenovateWebhookAuth)
 			*out.Webhook.Authentication = *in.Webhook.Authentication
@@ -501,6 +536,12 @@ func (in *RenovateJobSpec) DeepCopyInto(out *RenovateJobSpec) {
 		out.ExtraVolumeMounts = make([]corev1.VolumeMount, len(in.ExtraVolumeMounts))
 		for i := range in.ExtraVolumeMounts {
 			in.ExtraVolumeMounts[i].DeepCopyInto(&out.ExtraVolumeMounts[i])
+		}
+	}
+	if in.InitContainers != nil {
+		out.InitContainers = make([]corev1.Container, len(in.InitContainers))
+		for i := range in.InitContainers {
+			in.InitContainers[i].DeepCopyInto(&out.InitContainers[i])
 		}
 	}
 	if in.ImagePullSecrets != nil {

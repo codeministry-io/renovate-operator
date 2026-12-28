@@ -1,6 +1,6 @@
 # renovate-operator
 
-![Version: 7.0.0](https://img.shields.io/badge/Version-7.0.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 7.0.0](https://img.shields.io/badge/AppVersion-7.0.0-informational?style=flat-square)
+![Version: 7.2.0](https://img.shields.io/badge/Version-7.2.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 7.2.0](https://img.shields.io/badge/AppVersion-7.2.0-informational?style=flat-square)
 
 Chart to deploy the renovate operator to your cluster
 
@@ -24,7 +24,7 @@ Kubernetes: `>=1.29.0-0`
 
 | Repository | Name | Version |
 |------------|------|---------|
-| https://valkey.io/valkey-helm/ | valkey | 1.0.0 |
+| https://valkey.io/valkey-helm/ | valkey | 1.1.1 |
 
 ## Values
 
@@ -83,7 +83,7 @@ Kubernetes: `>=1.29.0-0`
 | crd.image.pullPolicy | string | `"IfNotPresent"` |  |
 | crd.image.registry | string | `"registry.k8s.io"` |  |
 | crd.image.repository | string | `"kubectl"` |  |
-| crd.image.tag | string | `"v1.37.3"` |  |
+| crd.image.tag | string | `"v1.37.4"` |  |
 | crd.install | bool | `true` | whether to install the CRD or not, set to false if you want to install the CRD separately |
 | crd.mode | string | `"hook"` |  |
 | crd.securityContext.container.allowPrivilegeEscalation | bool | `false` |  |
@@ -145,6 +145,7 @@ Kubernetes: `>=1.29.0-0`
 | metrics.serviceMonitor.interval | string | `nil` | scrape interval for the ServiceMonitor, defaults to Prometheus global scrape interval |
 | metrics.serviceMonitor.labels | object | `{}` |  |
 | nodeSelector | object | `{}` | nodeSelector for the operator pod |
+| openshift | bool | `false` | run on OpenShift: leave runAsUser, runAsGroup and fsGroup unset on the operator, CRD hook and Renovate job pods so the restricted SCC can assign them. Ids set on a RenovateJob's spec.securityContext still win |
 | policy.allowRootUser | bool | `false` | itself and cannot be re-enabled here. |
 | policy.allowedHosts | list | `["api.github.com","github.com","gitlab.com","api.bitbucket.org","bitbucket.org","gitea.com","codeberg.org"]` | Set to [] to refuse every destination other than that webhook host. |
 | policy.allowedImages | list | `["renovate/renovate","docker.io/renovate/renovate","ghcr.io/renovatebot/renovate"]` | Set to [] to deny every image. |
@@ -156,6 +157,8 @@ Kubernetes: `>=1.29.0-0`
 | probes.liveness | object | `{"initialDelaySeconds":60,"timeoutSeconds":5}` | liveness probe timings; raise initialDelaySeconds if startup (valkey, OIDC discovery, S3) takes longer |
 | probes.port | int | `8083` | port of the controller-runtime health probe server |
 | probes.readiness | object | `{"timeoutSeconds":5}` | readiness probe timings |
+| rbac.aggregateToEdit | bool | `true` | aggregate the operator's write ClusterRole for RenovateJobs, GitHubAppInstallationSets, job templates (and patch on RenovateProjects) into the built-in edit and admin ClusterRoles (no effect when ownNamespaceOnly is true) |
+| rbac.aggregateToView | bool | `true` | aggregate the operator's read-only ClusterRole for its custom resources into the built-in view, edit and admin ClusterRoles (no effect when ownNamespaceOnly is true) |
 | rbac.ownNamespaceOnly | bool | `false` | support is disabled (no cluster-scoped RBAC, no watch). |
 | rbac.watchNamespace | string | `""` | optional: specify a custom namespace to watch (defaults to the release namespace when ownNamespaceOnly is true) |
 | replicaCount | int | `1` | number of operator replicas. Leader election is always enabled, so only one replica runs the executor and scheduler, including during a rolling update |
@@ -245,7 +248,8 @@ Kubernetes: `>=1.29.0-0`
 | webhook.route.listenerset.tls.secretName | string | `""` | name of the TLS secret; defaults to <fullname>-webhook-tls |
 | webhook.route.parentRefs | list | `[]` | parentRefs to place on the HTTPRoute |
 | webhook.route.weight | int | `1` | weight to place on the HTTPRoute |
-| webhook.unifiedWebhookHost | bool | `false` | if set to true the ui host will be used for webhooks |
+| webhook.triggerOnEvent | string | `nil` | platform events that trigger a Renovate run (WEBHOOK_TRIGGER_ON_EVENT), e.g. `{pullRequest: [edited, merged], issues: [edited]}`. Values: pullRequest edited, merged, closed, reopened; issues edited, closed; push defaultBranch (all but Bitbucket); checkSuite succeeded (GitHub). Unset (null) triggers on every pullRequest and issues event, but not on push or checkSuite; `{}` on none. RenovateJobs can override this with spec.webhook.triggerOnEvent. |
+| webhook.unifiedWebhookHost | bool | `false` | if set to true the webhooks are served by the UI server and reachable through the UI ingress/route at `<basePath>/webhook/v1/<provider>`; webhook.port, webhook.ingress and webhook.route are then unused |
 
 ----------------------------------------------
 Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)

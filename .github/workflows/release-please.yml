@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   release-please:
-    uses: mogenius/github-actions/.github/workflows/release-please.yml@630b42459ec886e45ed41b274d79ba738f96efdc # v1.17.0
+    uses: mogenius/github-actions/.github/workflows/release-please.yml@4718a75a50d04aae77665325231d536361e7b820 # v1.17.4
     with:
       config_file: release-please-config.json
       manifest_file: .release-please-manifest.json

@@ -157,8 +157,14 @@ func MergeTemplateSpec(base, overlay RenovateJobSpec) RenovateJobSpec {
 	if ov.ExtraVolumeMounts != nil {
 		merged.ExtraVolumeMounts = ov.ExtraVolumeMounts
 	}
+	if ov.InitContainers != nil {
+		merged.InitContainers = ov.InitContainers
+	}
 	if ov.ImagePullSecrets != nil {
 		merged.ImagePullSecrets = ov.ImagePullSecrets
+	}
+	if ov.ImagePullPolicy != "" {
+		merged.ImagePullPolicy = ov.ImagePullPolicy
 	}
 	if ov.DNSPolicy != "" {
 		merged.DNSPolicy = ov.DNSPolicy

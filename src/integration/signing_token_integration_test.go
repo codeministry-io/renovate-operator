@@ -37,6 +37,7 @@ import (
 	"renovate-operator/config"
 	crdmanager "renovate-operator/internal/crdManager"
 	"renovate-operator/internal/policy"
+	"renovate-operator/internal/utils"
 	"renovate-operator/webhook"
 )
 
@@ -114,7 +115,10 @@ func renovateJob(name, project string, authEnabled bool) *api.RenovateJob {
 	job := &api.RenovateJob{
 		TypeMeta:   metav1.TypeMeta{APIVersion: api.GroupVersion.String(), Kind: "RenovateJob"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-		Spec:       api.RenovateJobSpec{Webhook: &api.RenovateWebhook{Enabled: true}},
+		Spec: api.RenovateJobSpec{
+			Provider: &api.RenovateProvider{Name: "gitlab"},
+			Webhook:  &api.RenovateWebhook{Enabled: true},
+		},
 	}
 	if authEnabled {
 		job.Spec.Webhook.Authentication = &api.RenovateWebhookAuth{
@@ -128,12 +132,12 @@ func renovateJob(name, project string, authEnabled bool) *api.RenovateJob {
 func renovateProject(jobName, project string) *api.RenovateProject {
 	return &api.RenovateProject{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      jobName + "-" + project,
+			Name:      utils.RenovateProjectCRDName(jobName, project),
 			Namespace: testNamespace,
 			Labels:    map[string]string{api.LabelRenovateJob: jobName},
 		},
 		Spec:   api.RenovateProjectSpec{Project: project},
-		Status: api.RenovateProjectState{Status: api.JobStatusScheduled},
+		Status: api.RenovateProjectState{Status: api.JobStatusCompleted},
 	}
 }
 
@@ -158,8 +162,12 @@ func startWebhookServer(t *testing.T) (string, crdmanager.RenovateJobManager) {
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace},
-		Data:       map[string][]byte{secretKey: []byte(signingSecret + "," + legacyToken)},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      secretName,
+			Namespace: testNamespace,
+			Labels:    map[string]string{api.LabelAllowRef: "true"},
+		},
+		Data: map[string][]byte{secretKey: []byte(signingSecret + "," + legacyToken)},
 	}
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
@@ -174,7 +182,7 @@ func startWebhookServer(t *testing.T) (string, crdmanager.RenovateJobManager) {
 		Build()
 
 	mgr := crdmanager.NewRenovateJobManager(cl, nil, logr.Discard(), nil, nil, policy.Policy{})
-	webhook.NewWebookServer(mgr, logr.Discard()).Run()
+	webhook.NewWebookServer(mgr, nil, logr.Discard()).Run()
 
 	baseURL := "http://127.0.0.1:" + port
 	waitReady(t, baseURL)
@@ -187,7 +195,7 @@ func freePort(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("reserve port: %v", err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 }
 
@@ -197,7 +205,7 @@ func waitReady(t *testing.T, baseURL string) {
 	for time.Now().Before(deadline) {
 		// The route is POST-only, so a GET returns 405 — which still proves the server is listening.
 		if resp, err := http.Get(baseURL + "/webhook/v1/gitlab"); err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -218,7 +226,7 @@ func post(t *testing.T, url string, body []byte, headers map[string]string) (int
 	if err != nil {
 		t.Fatalf("do request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
 }

@@ -35,13 +35,15 @@ spec:
 6. Select individual events:
    - **Pull requests** (for PR checkbox interactions)
    - **Issues** (for Dependency Dashboard interactions)
+   - **Pushes** (only with [`push: defaultBranch`](#push-events-opt-in))
+   - **Check suites** (only with [`checkSuite: succeeded`](#check-suite-events-opt-in))
 7. Ensure **Active** is checked
 
 GitHub App `installation` and `installation_repositories` events sent to this endpoint go to `GitHubAppInstallationSet`s first, see [GitHub App — Every Installation](../platforms/github-app-installation-set.md#immediate-resync-via-webhook). An `installation` event also starts [repository lifecycle discovery](#repository-lifecycle-events-automatic-discovery), whether or not a set verifies it. An `installation_repositories` event no set verifies is answered `200` and ignored, since it may belong to another App sharing the URL.
 
 The operator automatically finds the RenovateJob that owns the repository by matching the incoming repository name against discovered projects. If you have multiple RenovateJobs and want to target a specific one, append `namespace` and/or `job` as query parameters:
 
-```
+```text
 https://your-webhook-host/webhook/v1/github?namespace=renovate-operator&job=my-renovate-job
 ```
 
@@ -74,3 +76,20 @@ and the configured webhook authentication apply as usual.
 The endpoint answers `202 Accepted` and lists the RenovateJobs whose discovery was started.
 Events that match no job, a job whose discovery is already running, or a suspended job are
 acknowledged with `200 OK` so GitHub does not mark the delivery as failed and retry it.
+
+### Push events (opt-in)
+
+With [`push: defaultBranch`](webhook.md#push-events-opt-in) selected, a push to the repository's
+default branch schedules a run. Webhook sync adds the **Pushes** event to the webhooks it manages
+for such a job. For manually configured webhooks or GitHub Apps, subscribe to **Pushes** yourself;
+a GitHub App delivers every repository's pushes, and pushes that no opted-in `github` job owns are
+acknowledged with `200 OK`.
+
+### Check suite events (opt-in)
+
+With [`checkSuite: succeeded`](webhook.md#check-suite-events-opt-in) selected, a check suite that
+completes successfully on a `renovate/` branch schedules a run, so Renovate can automerge the branch
+without waiting for the next scheduled run. Webhook sync adds the **Check suites** event to the
+webhooks it manages for such a job. For manually configured webhooks or GitHub Apps, subscribe to
+**Check suites** yourself; a GitHub App also needs read access to **Checks**. Check suites that no
+opted-in `github` job owns are acknowledged with `200 OK`.

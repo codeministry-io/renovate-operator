@@ -33,8 +33,8 @@ type reportUpdate struct {
 	BranchName string `json:"branchName"`
 }
 
-// reportDependency is a single dependency of a package file in the "Printing report" message.
-type reportDependency struct {
+// securityReportDependency is a single dependency of a package file in the "Printing report" message.
+type securityReportDependency struct {
 	DepName        string         `json:"depName"`
 	PackageName    string         `json:"packageName"`
 	Datasource     string         `json:"datasource"`
@@ -52,7 +52,7 @@ type securityReportEntry struct {
 		Repositories map[string]struct {
 			Branches     []branchSummaryItem `json:"branches"`
 			PackageFiles map[string][]struct {
-				Deps []reportDependency `json:"deps"`
+				Deps []securityReportDependency `json:"deps"`
 			} `json:"packageFiles"`
 		} `json:"repositories"`
 	} `json:"report"`
@@ -166,7 +166,7 @@ func ParseSecurityFindings(logs string) *api.SecurityFindings {
 
 // advisoryIDs returns the sorted advisory IDs logged as fixed for the dependency's
 // version, or nil. Renovate names the package by its packageName in these lines.
-func advisoryIDs(fixedAdvisories map[string]map[string]bool, dep reportDependency) []string {
+func advisoryIDs(fixedAdvisories map[string]map[string]bool, dep securityReportDependency) []string {
 	name := cmp.Or(dep.PackageName, dep.DepName)
 	ids := make(map[string]bool)
 	for _, version := range []string{dep.LockedVersion, dep.CurrentVersion, dep.CurrentValue} {

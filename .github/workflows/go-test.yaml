@@ -16,6 +16,8 @@ concurrency:
 jobs:
   build:
     runs-on: self-hosted
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
@@ -24,7 +26,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ">=1.25.4"
+          go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
 
       - name: build
@@ -37,6 +39,8 @@ jobs:
   test:
     needs: [build]
     runs-on: self-hosted
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
@@ -45,14 +49,14 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ">=1.25.4"
+          go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
 
       - name: lint and test
         run: |
           cd src
           go mod download
-          go test ./... -v
+          go test -tags integration ./... -v
 
   lint:
     needs: [build]
@@ -69,11 +73,11 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ">=1.25.4"
+          go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: latest
           only-new-issues: true

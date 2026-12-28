@@ -30,9 +30,9 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "renovate-operator.serviceAccountName" . }}
-      {{- with .Values.securityContext.pod }}
+      {{- with include "renovate-operator.securityContext" (dict "context" .Values.securityContext.pod "openshift" .Values.openshift) }}
       securityContext:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -64,9 +64,9 @@ spec:
           args:
             - "--zap-log-level={{ .Values.logging.level }}"
             - "--zap-encoder={{ .Values.logging.format }}"
-          {{- with .Values.securityContext.container }}
+          {{- with include "renovate-operator.securityContext" (dict "context" .Values.securityContext.container "openshift" .Values.openshift) }}
           securityContext:
-            {{- toYaml . | nindent 12 }}
+            {{- . | nindent 12 }}
           {{- end }}
           {{- with .Values.resources }}
           resources:
@@ -85,6 +85,8 @@ spec:
               value: {{ .Values.config.deleteSuccessfulJobs | quote }}
             - name: JOB_TTL_SECONDS_AFTER_FINISHED
               value: {{ .Values.config.jobTTLSecondsAfterFinished | quote }}
+            - name: OPENSHIFT
+              value: {{ .Values.openshift | default false | quote }}
             - name: IMAGE_PULL_SECRETS
               value: {{ .Values.image.imagePullSecrets | toJson | quote }}
             - name: SERVER_PORT
@@ -111,12 +113,18 @@ spec:
               {{- end }}
             {{- end }}
             {{- if .Values.webhook.enabled }}
+            {{- if not .Values.webhook.unifiedWebhookHost }}
             - name: WEBHOOK_SERVER_PORT
               value: {{ .Values.webhook.port | quote }}
+            {{- end }}
             - name: WEBHOOK_SERVER_ENABLED
               value: "true"
             - name: WEBHOOK_SERVER_UNIFIED_HOST
               value: {{ .Values.webhook.unifiedWebhookHost | quote }}
+            {{- if not (kindIs "invalid" .Values.webhook.triggerOnEvent) }}
+            - name: WEBHOOK_TRIGGER_ON_EVENT
+              value: {{ toJson .Values.webhook.triggerOnEvent | quote }}
+            {{- end }}
             {{- $webhookBaseUrl := include "renovate-operator.webhookBaseUrl" . }}
             {{- if $webhookBaseUrl }}
             - name: WEBHOOK_BASE_URL
@@ -402,7 +410,7 @@ spec:
             - containerPort: {{ .Values.probes.port }}
               name: probes
               protocol: TCP
-            {{- if .Values.webhook.enabled }}
+            {{- if and .Values.webhook.enabled (not .Values.webhook.unifiedWebhookHost) }}
             - containerPort: {{ .Values.webhook.port }}
               name: webhook
               protocol: TCP

@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 
@@ -126,6 +126,12 @@ func (r *RenovateJobReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			logger.Error(err, "failed to ensure renovate config configmap")
 		}
 		r.handleAnnotationTriggers(ctx, logger, renovateJob, effectiveJob)
+		// The webhook auth token is write-only on the platforms, so a rotated
+		// Secret is pushed to the hooks here; each project records the Secret
+		// version it last received, and failed projects are retried next time.
+		if err := r.Manager.RefreshWebhookAuth(ctx, effectiveJob); err != nil {
+			logger.Error(err, "failed to push the webhook auth token, retrying on the next reconcile")
+		}
 		span.SetStatus(codes.Ok, "")
 		return ctrl.Result{RequeueAfter: 1 * time.Minute}, nil
 	} else if errors.IsNotFound(err) {
