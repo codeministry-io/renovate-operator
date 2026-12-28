@@ -25,7 +25,7 @@ func TestRun_RedirectsToBasePathWithTrailingSlash(t *testing.T) {
 	// Restore the empty base path for the tests that run afterwards.
 	t.Cleanup(func() { setBasePath(t, "") })
 
-	s := NewServer(&mockRenovateJobManager{}, nil, nil, logr.Discard(), health.NewHealthCheck(), "test", nil, AccessDefaults{}, SetupEnvironment{})
+	s := NewServer(&mockRenovateJobManager{}, nil, nil, logr.Discard(), health.NewHealthCheck(), "test", nil, AccessDefaults{}, SetupEnvironment{}, Features{})
 	s.Run()
 	t.Cleanup(func() { _ = s.server.Close() })
 
@@ -57,7 +57,7 @@ func TestRun_MountsExtraRoutesUnderBasePathAndRoot(t *testing.T) {
 	}
 	t.Cleanup(func() { setBasePath(t, "") })
 
-	s := NewServer(&mockRenovateJobManager{}, nil, nil, logr.Discard(), health.NewHealthCheck(), "test", nil, AccessDefaults{}, SetupEnvironment{})
+	s := NewServer(&mockRenovateJobManager{}, nil, nil, logr.Discard(), health.NewHealthCheck(), "test", nil, AccessDefaults{}, SetupEnvironment{}, Features{})
 	s.RegisterRoutes(func(router *mux.Router) {
 		router.HandleFunc("/webhook/v1/github", func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
