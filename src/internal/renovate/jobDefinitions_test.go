@@ -51,12 +51,12 @@ var (
 func TestSecurityContextHelpers(t *testing.T) {
 	var spec api.RenovateJobSpec
 
-	podCtx := getPodSecurityContext(spec)
+	podCtx := getPodSecurityContext(spec, false)
 	if podCtx == nil || podCtx.RunAsUser == nil {
 		t.Fatalf("expected default pod security context set")
 	}
 
-	contCtx := getContainerSecurityContext(spec)
+	contCtx := getContainerSecurityContext(spec, false)
 	if contCtx == nil || contCtx.RunAsUser == nil {
 		t.Fatalf("expected default container security context set")
 	}
@@ -83,6 +83,33 @@ func TestGetDNSPolicy(t *testing.T) {
 		spec := api.RenovateJobSpec{DNSPolicy: v1.DNSClusterFirst}
 		if got := getDNSPolicy(spec); got != v1.DNSClusterFirst {
 			t.Fatalf("expected %s, got %s", v1.DNSClusterFirst, got)
+		}
+	})
+}
+
+func TestNewJobs_ImagePullPolicy(t *testing.T) {
+	_ = config.InitializeConfigModule([]config.ConfigItemDescription{
+		{Key: "JOB_TIMEOUT_SECONDS", Optional: true, Default: "10"},
+	})
+
+	t.Run("left unset so Kubernetes applies its default", func(t *testing.T) {
+		job := &api.RenovateJob{Name: "rj", Namespace: "ns", Spec: api.RenovateJobSpec{Image: "img"}}
+		for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repository")} {
+			if got := expectContainer(t, batchJob).ImagePullPolicy; got != "" {
+				t.Fatalf("expected empty image pull policy, got %q", got)
+			}
+		}
+	})
+
+	t.Run("set on discovery and renovate containers from the spec", func(t *testing.T) {
+		job := &api.RenovateJob{Name: "rj", Namespace: "ns", Spec: api.RenovateJobSpec{
+			Image:           "registry.example.net/renovate:master",
+			ImagePullPolicy: v1.PullAlways,
+		}}
+		for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repository")} {
+			if got := expectContainer(t, batchJob).ImagePullPolicy; got != v1.PullAlways {
+				t.Fatalf("expected %s, got %q", v1.PullAlways, got)
+			}
 		}
 	})
 }
@@ -1064,4 +1091,80 @@ func TestDefaultPrFooter(t *testing.T) {
 	if got := findValue(mergeEnvVars(extra, getDefaultEnvVars(&api.RenovateJob{}, ""))); got != "custom" {
 		t.Errorf("expected extraEnv to override footer, got %q", got)
 	}
+}
+
+func TestNewJobs_InitContainers(t *testing.T) {
+	_ = config.InitializeConfigModule([]config.ConfigItemDescription{
+		{Key: "JOB_TIMEOUT_SECONDS", Optional: true, Default: "10"},
+	})
+
+	t.Run("nil initContainers leaves PodSpec.InitContainers empty", func(t *testing.T) {
+		job := &api.RenovateJob{
+			Name: "rj", Namespace: "ns",
+			Spec: api.RenovateJobSpec{Image: "renovate/renovate:43.104.1"},
+		}
+		for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repo")} {
+			if len(batchJob.Spec.Template.Spec.InitContainers) != 0 {
+				t.Fatalf("expected no initContainers, got %+v", batchJob.Spec.Template.Spec.InitContainers)
+			}
+		}
+	})
+
+	t.Run("sets initContainers on both discovery and executor jobs without injecting main container env or mounts", func(t *testing.T) {
+		job := &api.RenovateJob{
+			Name: "rj", Namespace: "ns",
+			Spec: api.RenovateJobSpec{
+				Image: "renovate/renovate:43.104.1",
+				ExtraEnv: []v1.EnvVar{
+					{Name: "MAIN_ONLY_ENV", Value: "secret"},
+				},
+				ExtraVolumes: []v1.Volume{
+					{
+						Name:         "containerbase",
+						VolumeSource: v1.VolumeSource{EmptyDir: &v1.EmptyDirVolumeSource{}},
+					},
+				},
+				ExtraVolumeMounts: []v1.VolumeMount{
+					{Name: "containerbase", MountPath: "/opt/containerbase"},
+				},
+				InitContainers: []v1.Container{
+					{
+						Name:    "seed-containerbase",
+						Image:   "renovate/renovate:43.104.4",
+						Command: []string{"/bin/sh", "-c"},
+						Args:    []string{"cp -a /opt/containerbase/. /mnt/containerbase/"},
+						VolumeMounts: []v1.VolumeMount{
+							{Name: "containerbase", MountPath: "/mnt/containerbase"},
+						},
+					},
+				},
+			},
+		}
+
+		for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repo")} {
+			inits := batchJob.Spec.Template.Spec.InitContainers
+			if len(inits) != 1 {
+				t.Fatalf("expected 1 initContainer, got %d", len(inits))
+			}
+			ic := inits[0]
+			if ic.Name != "seed-containerbase" || ic.Image != "renovate/renovate:43.104.4" {
+				t.Fatalf("unexpected initContainer metadata: %+v", ic)
+			}
+			if len(ic.VolumeMounts) != 1 || ic.VolumeMounts[0].MountPath != "/mnt/containerbase" {
+				t.Fatalf("expected initContainer's own volumeMounts only, got %+v", ic.VolumeMounts)
+			}
+			if len(ic.Env) != 0 {
+				t.Fatalf("expected initContainer not to receive main container env, got %+v", ic.Env)
+			}
+			if !reflect.DeepEqual(ic.SecurityContext, defaultContainerSecurityContext) {
+				t.Fatalf("expected hardened default securityContext on initContainer:\nexpected: %+v\ngot:      %+v",
+					defaultContainerSecurityContext, ic.SecurityContext)
+			}
+		}
+
+		// Ensure building jobs did not mutate the original spec.
+		if job.Spec.InitContainers[0].SecurityContext != nil {
+			t.Fatal("building jobs mutated spec.InitContainers[0].SecurityContext")
+		}
+	})
 }

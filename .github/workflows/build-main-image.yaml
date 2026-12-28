@@ -12,7 +12,11 @@ concurrency:
 
 jobs:
   build-operator:
-    uses: mogenius/github-actions/.github/workflows/build-multiarch.yml@630b42459ec886e45ed41b274d79ba738f96efdc # v1.17.0
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: mogenius/github-actions/.github/workflows/build-multiarch.yml@4718a75a50d04aae77665325231d536361e7b820 # v1.17.4
     secrets: inherit
     with:
       version: "main"

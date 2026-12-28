@@ -30,13 +30,18 @@ import (
 const maxConcurrentRequests = 10
 
 // Options configures a webhook sync run. The events a hook subscribes to are
-// not configurable: each provider applies its own fixed, minimal set.
+// chosen by the provider client: each applies its own minimal set, which the
+// factory derives from the job's webhook settings.
 type Options struct {
 	// WebhookURL is the full delivery URL (including namespace/job query
 	// parameters). It identifies hooks managed by the operator.
 	WebhookURL string
 	// AuthToken is optional; providers attach it in their platform-specific way.
 	AuthToken string
+	// ForceAuthToken pushes AuthToken to hooks that are otherwise up to date.
+	// The token is write-only on every platform, so a rotated token cannot be
+	// detected by drift; this is how a rotation reaches the existing hooks.
+	ForceAuthToken bool
 }
 
 // Sync ensures the operator's webhook exists on every project in desired and
@@ -44,9 +49,15 @@ type Options struct {
 // logged and skipped (fail open): a failed ensure is corrected on the next
 // cycle, a removal that fails is not retried: the orphaned hook is logged and
 // must be cleaned up manually (its deliveries are rejected by the operator).
-func Sync(ctx context.Context, logger logr.Logger, client gitProviderClients.GitProviderClient, opts Options, desired []string, removed []string) {
+//
+// The returned map holds the error of every project in desired whose ensure
+// failed, so a caller that cannot rely on drift detection (a forced auth-token
+// push) knows which projects to retry. Removal failures are not part of it.
+func Sync(ctx context.Context, logger logr.Logger, client gitProviderClients.GitProviderClient, opts Options, desired []string, removed []string) map[string]error {
 	var wg sync.WaitGroup
 	semaphore := make(chan struct{}, maxConcurrentRequests)
+	var errMu sync.Mutex
+	failed := make(map[string]error)
 
 	run := func(_ string, fn func()) {
 		wg.Add(1)
@@ -62,6 +73,9 @@ func Sync(ctx context.Context, logger logr.Logger, client gitProviderClients.Git
 		run(project, func() {
 			if err := ensureWebhook(ctx, logger, client, opts, project); err != nil {
 				logger.Error(err, "failed to ensure webhook", "repo", project)
+				errMu.Lock()
+				failed[project] = err
+				errMu.Unlock()
 			}
 		})
 	}
@@ -73,6 +87,7 @@ func Sync(ctx context.Context, logger logr.Logger, client gitProviderClients.Git
 	}
 
 	wg.Wait()
+	return failed
 }
 
 // hookIdentity is the host-independent part of a delivery URL that marks a hook
@@ -124,16 +139,20 @@ func ensureWebhook(ctx context.Context, logger logr.Logger, client gitProviderCl
 		if found, err := identityOf(hook.URL); err != nil || found != wanted {
 			continue
 		}
-		if hook.URL == opts.WebhookURL && hook.Active && hook.EventsUpToDate {
+		if hook.URL == opts.WebhookURL && hook.Active && hook.EventsUpToDate && !opts.ForceAuthToken {
 			return nil
 		}
 		if _, err := client.UpdateRepoWebhook(ctx, project, hook.ID, desired); err != nil {
 			return err
 		}
-		if hook.URL != opts.WebhookURL {
+		switch {
+		case hook.URL != opts.WebhookURL:
 			logger.Info("updated webhook whose delivery URL changed", "repo", project, "hookID", hook.ID, "from", hook.URL, "to", opts.WebhookURL)
-		} else {
+		case !hook.Active || !hook.EventsUpToDate:
 			logger.Info("updated webhook whose configuration drifted", "repo", project, "hookID", hook.ID)
+		default:
+			// Nothing drifted, so this was a forced auth-token push.
+			logger.Info("updated webhook auth token", "repo", project, "hookID", hook.ID)
 		}
 		return nil
 	}

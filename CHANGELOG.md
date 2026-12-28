@@ -1,5 +1,56 @@
 # Changelog
 
+## [7.2.0](https://github.com/mogenius/renovate-operator/compare/7.1.0...7.2.0) (2026-12-10)
+
+
+### Features
+
+* **webhook:** trigger runs on default-branch pushes for all providers ([df2c81e](https://github.com/mogenius/renovate-operator/commit/df2c81e57b6d8ad142f2b9b6821b1e08c82aa157))
+* **webhook:** trigger runs on GitHub pushes to the default branch ([d5156c6](https://github.com/mogenius/renovate-operator/commit/d5156c6c94e6943d7f6c00d26adad0f267eab5da)), closes [#857](https://github.com/mogenius/renovate-operator/issues/857)
+
+
+### Bug Fixes
+
+* **deps:** update golang docker tag to v1.27.5 ([7d285d3](https://github.com/mogenius/renovate-operator/commit/7d285d3f1fbcac543c1ac8280a715d8521420c17))
+* **deps:** update helm release valkey to v1.1.1 ([ecbaa0a](https://github.com/mogenius/renovate-operator/commit/ecbaa0ad4d11d0328bf9c733a6ba3772cd6e5466))
+* **deps:** update kubernetes monorepo to v0.37.4 ([f4e0ec7](https://github.com/mogenius/renovate-operator/commit/f4e0ec78abc3bf59c2e635f480435d71bd3f03ec))
+* **deps:** update node.js to v26.15.0 ([79e5d94](https://github.com/mogenius/renovate-operator/commit/79e5d94101ecbce21b2da4d99a8ff57357e94e0b))
+* **deps:** update registry.k8s.io/kubectl docker tag to v1.37.4 ([b85baeb](https://github.com/mogenius/renovate-operator/commit/b85baeb20d10a6865f170a620e9c4c03e838fcae))
+* **webhook:** ignore empty tokens and use constant time comparison ([a2c8230](https://github.com/mogenius/renovate-operator/commit/a2c82302bc2a961a7a2323e05b5a96193582b952))
+* **webhook:** only resolve jobs of the endpoint's provider for every event ([912f946](https://github.com/mogenius/renovate-operator/commit/912f9467d46b82df10259d2773d173dade620b8e))
+* **webhook:** queue a follow-up run for a trigger that arrives mid-run ([f6dd412](https://github.com/mogenius/renovate-operator/commit/f6dd4125b344abe750e34c2efbb2ce32d7ad609f))
+
+## [7.1.0](https://github.com/mogenius/renovate-operator/compare/7.0.0...7.1.0) (2026-12-07)
+
+
+### Features
+
+* add openshift mode that leaves pod user/group ids to the platform ([940ce57](https://github.com/mogenius/renovate-operator/commit/940ce57ea9506ed49f74de63323c35d329d468c6)), closes [#799](https://github.com/mogenius/renovate-operator/issues/799)
+* **github-app:** share installation tokens as host rules ([c37236d](https://github.com/mogenius/renovate-operator/commit/c37236dbdcc9f51bacc3430e84a9ad97ac7e96d8))
+* **operator:** add imagePullPolicy to RenovateJob spec ([c2bf6f8](https://github.com/mogenius/renovate-operator/commit/c2bf6f84ce16b8460648a4286147d21334db70c1)), closes [#848](https://github.com/mogenius/renovate-operator/issues/848)
+* **parser:** surface abandoned dependencies without debug logs ([2c1d533](https://github.com/mogenius/renovate-operator/commit/2c1d533d3c6be3af2a6139bb79a473249c0bb5f3))
+* **webhook:** make the triggering platform events configurable ([44d5356](https://github.com/mogenius/renovate-operator/commit/44d53567e8e5b4903647cff0b87997a4b784913f))
+* **webhook:** rotate the webhook auth token automatically on secret change ([1d595b9](https://github.com/mogenius/renovate-operator/commit/1d595b9c717f4321b1288b08d1ce4b91cb453546)), closes [#518](https://github.com/mogenius/renovate-operator/issues/518)
+* **webhook:** rotate the webhook auth token via an annotation ([b16262b](https://github.com/mogenius/renovate-operator/commit/b16262bc2811cd8a48a9002c37182bfe7f087c18)), closes [#518](https://github.com/mogenius/renovate-operator/issues/518)
+
+
+### Bug Fixes
+
+* **deps:** update go module directive to v1.27.4 ([339cfa1](https://github.com/mogenius/renovate-operator/commit/339cfa1331aec4ac9a9fbd3ab20bc385aad5e303))
+* **deps:** update helm release valkey to v1.1.0 ([faaff97](https://github.com/mogenius/renovate-operator/commit/faaff9763660b7291186f9be6188dd4babd0b3ba))
+* **deps:** update kubernetes monorepo to v0.37.3 ([5a09406](https://github.com/mogenius/renovate-operator/commit/5a09406842fbec314cc24e0e4d29b41005b482fe))
+* **deps:** update module github.com/aws/aws-sdk-go-v2 to v1.49.0 ([d924012](https://github.com/mogenius/renovate-operator/commit/d924012d0badac2dddae64942810e47f1c1b76e1))
+* **deps:** update module github.com/aws/aws-sdk-go-v2/config to v1.33.26 ([aabef5d](https://github.com/mogenius/renovate-operator/commit/aabef5d3d815e6548bbbe9336804c10d8a5f3124))
+* **deps:** update module github.com/aws/aws-sdk-go-v2/credentials to v1.21.7 ([6351e94](https://github.com/mogenius/renovate-operator/commit/6351e942cb179b2e2fa0112aa38860edb304dfcc))
+* **deps:** update module github.com/aws/aws-sdk-go-v2/service/s3 to v1.117.1 ([4c24dd4](https://github.com/mogenius/renovate-operator/commit/4c24dd42bc6f09cec6a1586c03977cd6dac6361d))
+* **deps:** update module github.com/coreos/go-oidc/v3 to v3.22.0 ([e28feed](https://github.com/mogenius/renovate-operator/commit/e28feedb00d1104bb6325b55d06b4482d2ac1e9a))
+* **deps:** update module github.com/golang-jwt/jwt/v5 to v5.4.0 ([d4efca1](https://github.com/mogenius/renovate-operator/commit/d4efca1c69bc5e6545d8c8ab89d6fd5f5443eb93))
+* **deps:** update node.js to v26.14.0 ([69bbd67](https://github.com/mogenius/renovate-operator/commit/69bbd67a81492a80641049f8f2fe2084b443ccda))
+* **deps:** update opentelemetry ([6cc92d5](https://github.com/mogenius/renovate-operator/commit/6cc92d555ef0b65262623a519d2eb15fc74fbefb))
+* **operator:** redirect base path without trailing slash ([4274089](https://github.com/mogenius/renovate-operator/commit/42740894ce7c21f4fbbb219bb7d34627fd802b86)), closes [#889](https://github.com/mogenius/renovate-operator/issues/889)
+* use resource uid and version instead of token hash ([5802f38](https://github.com/mogenius/renovate-operator/commit/5802f38f47978368d53300da25361e01202565be))
+* **webhook:** read the auth token hash from authentication.secretRef ([c010713](https://github.com/mogenius/renovate-operator/commit/c0107133b835c30da35b4aef3ce0cc0e43476d0e))
+
 ## [7.0.0](https://github.com/mogenius/renovate-operator/compare/6.10.0...7.0.0) (2026-11-25)
 
 

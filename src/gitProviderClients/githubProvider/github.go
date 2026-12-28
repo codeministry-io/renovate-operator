@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +19,9 @@ type GitHubClient struct {
 	Endpoint   string
 	Token      string
 	HTTPClient *http.Client
+	// TriggerEvents are the job's effective webhook trigger events. They
+	// decide the subscription of operator-managed hooks.
+	TriggerEvents api.WebhookTriggerEvents
 }
 
 func (c *GitHubClient) GetRepositoryInfo(ctx context.Context, project string) (gitProviderClients.RepositoryInfo, error) {
@@ -79,16 +84,26 @@ type githubHookConfig struct {
 	Secret string `json:"secret,omitempty"`
 }
 
-// githubWebhookEvents is the fixed subscription for operator-managed hooks:
-// the issue and pull request events used by the Renovate checkbox triggers.
-var githubWebhookEvents = []string{"issues", "pull_request"}
+// webhookEvents is the subscription for operator-managed hooks: the issue and
+// pull request events used by the Renovate checkbox and merge triggers, plus
+// push and check_suite when the job's trigger events include them.
+func (c *GitHubClient) webhookEvents() []string {
+	events := []string{"issues", "pull_request"}
+	if slices.Contains(c.TriggerEvents.Push, api.PushDefaultBranch) {
+		events = append(events, "push")
+	}
+	if slices.Contains(c.TriggerEvents.CheckSuite, api.CheckSuiteSucceeded) {
+		events = append(events, "check_suite")
+	}
+	return events
+}
 
-func (h githubHook) toWebhook() gitProviderClients.Webhook {
+func (c *GitHubClient) toWebhook(h githubHook) gitProviderClients.Webhook {
 	return gitProviderClients.Webhook{
 		ID:             strconv.FormatInt(h.ID, 10),
 		URL:            h.Config.URL,
 		Active:         h.Active,
-		EventsUpToDate: eventsEqual(h.Events, githubWebhookEvents),
+		EventsUpToDate: eventsEqual(h.Events, c.webhookEvents()),
 	}
 }
 
@@ -130,7 +145,7 @@ func (c *GitHubClient) ListRepoWebhooks(ctx context.Context, project string) ([]
 			break
 		}
 		for _, hook := range hooks {
-			allHooks = append(allHooks, hook.toWebhook())
+			allHooks = append(allHooks, c.toWebhook(hook))
 		}
 		if len(hooks) < limit {
 			break
@@ -149,7 +164,7 @@ func (c *GitHubClient) CreateRepoWebhook(ctx context.Context, project string, op
 			ContentType: "json",
 			Secret:      opts.AuthToken,
 		},
-		Events: githubWebhookEvents,
+		Events: c.webhookEvents(),
 		Active: opts.Active,
 	}
 
@@ -167,7 +182,7 @@ func (c *GitHubClient) CreateRepoWebhook(ctx context.Context, project string, op
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("creating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 
@@ -178,7 +193,7 @@ func (c *GitHubClient) UpdateRepoWebhook(ctx context.Context, project string, ho
 			ContentType: "json",
 			Secret:      opts.AuthToken,
 		},
-		Events: githubWebhookEvents,
+		Events: c.webhookEvents(),
 		Active: opts.Active,
 	}
 
@@ -196,7 +211,7 @@ func (c *GitHubClient) UpdateRepoWebhook(ctx context.Context, project string, ho
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("updating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 

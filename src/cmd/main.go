@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/gorilla/mux"
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -314,6 +315,16 @@ func main() {
 			Optional: true,
 		},
 		{
+			Key:      "WEBHOOK_TRIGGER_ON_EVENT",
+			Optional: true,
+			Validate: func(value string) error {
+				if _, err := api.ParseWebhookTriggerEvents(value); err != nil {
+					return fmt.Errorf("'WEBHOOK_TRIGGER_ON_EVENT': %w", err)
+				}
+				return nil
+			},
+		},
+		{
 			Key:      "WEBHOOK_SERVER_UNIFIED_HOST",
 			Optional: true,
 			Default:  "false",
@@ -364,6 +375,17 @@ func main() {
 				}
 				if parsed < -1 {
 					return fmt.Errorf("'JOB_TTL_SECONDS_AFTER_FINISHED' needs to be -1 or greater")
+				}
+				return nil
+			},
+		},
+		{
+			Key:      "OPENSHIFT",
+			Optional: true,
+			Default:  "false",
+			Validate: func(value string) error {
+				if value != "true" && value != "false" {
+					return fmt.Errorf("'OPENSHIFT' must be 'true' or 'false'")
 				}
 				return nil
 			},
@@ -904,7 +926,8 @@ func main() {
 		}
 	}
 
-	gitProviderClientFactory := gitProviderClientFactory.NewGitProviderClientFactory(mgr.GetClient(), guardRails)
+	triggerEvents := webhookTriggerEvents()
+	gitProviderClientFactory := gitProviderClientFactory.NewGitProviderClientFactory(mgr.GetClient(), guardRails, triggerEvents)
 
 	valkeyConf := kvstore.ConfigFromEnv(config.GetValue)
 
@@ -962,12 +985,15 @@ func main() {
 
 	if config.GetValue("WEBHOOK_SERVER_ENABLED") != "false" {
 		webhookServer := webhook.NewWebookServer(jobMgr, discovery, ctrl.Log.WithName("webhook")).
-			WithInstallationSets(mgr.GetClient(), guardRails)
+			WithInstallationSets(mgr.GetClient(), guardRails).
+			WithTriggerEvents(triggerEvents)
 
 		if config.GetValue("WEBHOOK_SERVER_UNIFIED_HOST") == "false" {
 			webhookServer.Run()
 		} else {
-			webhook.RegisterWebhookRoutes(uiServer.Router, webhookServer)
+			uiServer.RegisterRoutes(func(router *mux.Router) {
+				webhook.RegisterWebhookRoutes(router, webhookServer)
+			})
 		}
 	}
 	uiServer.Run()
@@ -1024,6 +1050,7 @@ func main() {
 		K8sClient:               mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Installations:           github.NewInstallationLister(installationsHTTPClient),
+		Tokens:                  github.NewInstallationTokenMinter(installationsHTTPClient),
 		Policy:                  guardRails,
 		ClusterTemplatesEnabled: config.GetValue("CLUSTER_TEMPLATES_ENABLED") != "false",
 	}).SetupWithManager(mgr)
@@ -1093,4 +1120,10 @@ func operatorNamespace() string {
 		return ""
 	}
 	return strings.TrimSpace(string(ns))
+}
+
+func webhookTriggerEvents() api.WebhookTriggerEvents {
+	events, err := api.ParseWebhookTriggerEvents(config.GetValue("WEBHOOK_TRIGGER_ON_EVENT"))
+	assert.NoError(err, "invalid WEBHOOK_TRIGGER_ON_EVENT") // validated at config init
+	return events
 }

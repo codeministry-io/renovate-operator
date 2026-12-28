@@ -39,6 +39,7 @@ type fakeManager struct {
 	resolveEffectiveFn           func(ctx context.Context, job *api.RenovateJob) (*api.RenovateJob, error)
 	reconcileProjectsFn          func(ctx context.Context, job *api.RenovateJob, projects []string) error
 	cleanupWebhooksFn            func(ctx context.Context, job crdManager.RenovateJobIdentifier) error
+	refreshWebhookAuthFn         func(ctx context.Context, job *api.RenovateJob) error
 	updateProjectStatusBatchedFn func(ctx context.Context, fn func(p crdManager.RenovateProjectStatus) bool, job crdManager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error
 	getProjectsByStatusFn        func(ctx context.Context, job crdManager.RenovateJobIdentifier, status api.RenovateProjectStatus) ([]crdManager.RenovateProjectStatus, error)
 }
@@ -109,6 +110,12 @@ func (f *fakeManager) SyncWebhooks(ctx context.Context, job crdManager.RenovateJ
 	return nil
 }
 
+func (f *fakeManager) RefreshWebhookAuth(ctx context.Context, job *api.RenovateJob) error {
+	if f.refreshWebhookAuthFn != nil {
+		return f.refreshWebhookAuthFn(ctx, job)
+	}
+	return nil
+}
 func (f *fakeManager) CleanupWebhooks(ctx context.Context, job crdManager.RenovateJobIdentifier) error {
 	if f.cleanupWebhooksFn != nil {
 		return f.cleanupWebhooksFn(ctx, job)
@@ -372,6 +379,54 @@ func TestReconcile_CreateSchedule(t *testing.T) {
 	}
 	if res.RequeueAfter != 1*time.Minute {
 		t.Fatalf("expected RequeueAfter 1m, got %v", res.RequeueAfter)
+	}
+}
+
+// TestReconcile_RefreshesWebhookAuthWithEffectiveJob verifies the reconciler
+// hands the template-resolved job to the webhook auth refresh, and that a failed
+// push is retried on the regular requeue instead of failing the reconcile.
+func TestReconcile_RefreshesWebhookAuthWithEffectiveJob(t *testing.T) {
+	mgr := &fakeManager{}
+	mgr.getFn = func(ctx context.Context, name, namespace string) (*api.RenovateJob, error) {
+		return &api.RenovateJob{
+			Name: name, Namespace: namespace,
+			Spec: api.RenovateJobSpec{
+				Schedule:    "*/5 * * * *",
+				Image:       "renovate/renovate",
+				Parallelism: 1,
+				Provider:    &api.RenovateProvider{Name: "github"},
+			},
+		}, nil
+	}
+	mgr.resolveEffectiveFn = func(_ context.Context, job *api.RenovateJob) (*api.RenovateJob, error) {
+		effective := job.DeepCopy()
+		effective.Spec.Webhook = &api.RenovateWebhook{Enabled: true}
+		return effective, nil
+	}
+	var refreshed *api.RenovateJob
+	mgr.refreshWebhookAuthFn = func(_ context.Context, job *api.RenovateJob) error {
+		refreshed = job
+		return fmt.Errorf("platform unavailable")
+	}
+
+	reconciler := &RenovateJobReconciler{
+		Manager:   mgr,
+		Scheduler: &fakeScheduler{},
+		Discovery: &fakeDiscovery{},
+		GithubApp: &fakeGithubAppToken{},
+		K8sClient: buildFakeK8sClient(t),
+		Policy:    policy.Policy{Disabled: true},
+	}
+
+	res, err := reconciler.Reconcile(context.Background(), ctrl.Request{Name: "test", Namespace: "default"})
+	if err != nil {
+		t.Fatalf("a failed token push must not fail the reconcile, got %v", err)
+	}
+	if res.RequeueAfter != 1*time.Minute {
+		t.Fatalf("expected the regular requeue to retry the push, got %v", res.RequeueAfter)
+	}
+	if refreshed == nil || refreshed.Spec.Webhook == nil {
+		t.Fatalf("expected the effective job to be refreshed, got %+v", refreshed)
 	}
 }
 

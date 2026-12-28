@@ -69,7 +69,8 @@ Inheritance is resolved **per top-level field**:
 - A field the `RenovateJob` leaves unset is inherited from the template.
 - A field the `RenovateJob` sets **replaces** the template's value wholesale.
   There is no deep merge: a job's `extraEnv` replaces the template's entire
-  `extraEnv` list, it does not append to it.
+  `extraEnv` list, it does not append to it. The same applies to `initContainers`,
+  `extraVolumes`, `extraVolumeMounts`, and every other list-valued field.
 
 > **Nested objects do not compose.** Inheritance is at the *top level only*. Setting
 > any part of a nested object replaces the whole object, not just the part you set.
@@ -119,7 +120,7 @@ fields had been written on the `RenovateJob` directly.
 
 ## RBAC
 
-The Helm chart grants the operator read access to both template kinds. In
-`rbac.ownNamespaceOnly` installs the namespaced `RenovateJobTemplate` is covered
-by the namespaced Role, and a small dedicated ClusterRole grants read on the
-cluster-scoped `ClusterRenovateJobTemplate`.
+In cluster-wide installs the operator reads both template kinds through the
+`<fullname>-read` ClusterRole. In `rbac.ownNamespaceOnly` installs the namespaced
+Role covers `RenovateJobTemplate`, and `ClusterRenovateJobTemplate` support is
+turned off.

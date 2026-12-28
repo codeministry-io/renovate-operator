@@ -1,6 +1,9 @@
 # -- override the fullname of created resources
 fullnameOverride: ""
 
+# -- run on OpenShift: leave runAsUser, runAsGroup and fsGroup unset on the operator, CRD hook and Renovate job pods so the restricted SCC can assign them. Ids set on a RenovateJob's spec.securityContext still win
+openshift: false
+
 # -- number of operator replicas. Leader election is always enabled, so only one replica runs the executor and scheduler, including during a rolling update
 replicaCount: 1
 
@@ -11,7 +14,7 @@ crd:
   image:
     registry: registry.k8s.io
     repository: kubectl
-    tag: v1.37.3
+    tag: v1.38.0
     pullPolicy: "IfNotPresent"
     # -- imagePullSecrets for the operator pod
     imagePullSecrets: []
@@ -187,9 +190,11 @@ route:
 
 webhook:
   enabled: false
-  # -- if set to true the ui host will be used for webhooks
+  # -- if set to true the webhooks are served by the UI server and reachable through the UI ingress/route at `<basePath>/webhook/v1/<provider>`; webhook.port, webhook.ingress and webhook.route are then unused
   unifiedWebhookHost: false
   port: 8082
+  # -- platform events that trigger a Renovate run (WEBHOOK_TRIGGER_ON_EVENT), e.g. `{pullRequest: [edited, merged], issues: [edited]}`. Values: pullRequest edited, merged, closed, reopened; issues edited, closed; push defaultBranch (all but Bitbucket); checkSuite succeeded (GitHub). Unset (null) triggers on every pullRequest and issues event, but not on push or checkSuite; `{}` on none. RenovateJobs can override this with spec.webhook.triggerOnEvent.
+  triggerOnEvent: null
   # -- optional: override the webhook base URL (WEBHOOK_BASE_URL), e.g. when the ingress or gateway is behind a proxy.
   baseUrl: ""
   # -- optional: override the scheme (http or https) of the auto-derived webhook base URL (WEBHOOK_BASE_URL), e.g. when TLS terminates at an external load balancer or Gateway
@@ -370,6 +375,10 @@ rbac:
   ownNamespaceOnly: false
   # -- optional: specify a custom namespace to watch (defaults to the release namespace when ownNamespaceOnly is true)
   watchNamespace: ""
+  # -- aggregate the operator's read-only ClusterRole for its custom resources into the built-in view, edit and admin ClusterRoles (no effect when ownNamespaceOnly is true)
+  aggregateToView: true
+  # -- aggregate the operator's write ClusterRole for RenovateJobs, GitHubAppInstallationSets, job templates (and patch on RenovateProjects) into the built-in edit and admin ClusterRoles (no effect when ownNamespaceOnly is true)
+  aggregateToEdit: true
 
 policy:
   # -- master switch for the policy engine. **Off by default** so that a new install works

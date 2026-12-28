@@ -94,7 +94,8 @@ is an operator-approved destination by construction.
 {{/*
 Returns the external base URL of the webhook server. When unifiedWebhookHost
 is true the UI ingress/route values are used; otherwise the webhook-specific
-values are used. Priority within each: route.hostnames[0] (https) →
+values are used, and the UI basePath is appended since the webhook routes are
+served under it. Priority within each: route.hostnames[0] (https) →
 ingress.host (https when tls is set, http otherwise). webhook.baseUrlScheme
 overrides the detected scheme. webhook.baseUrl overrides the value. Empty when
 not exposed.
@@ -131,6 +132,24 @@ not exposed.
 {{- end -}}
 {{- $url = printf "%s://%s" (default $scheme $override) $v.ingress.host -}}
 {{- end -}}
+{{- if and $url .Values.webhook.unifiedWebhookHost -}}
+{{- $url = printf "%s%s" $url (include "renovate-operator.basePath" .) -}}
+{{- end -}}
 {{- $url -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Renders a pod or container securityContext. With openshift set, runAsUser,
+runAsGroup and fsGroup are dropped so the restricted SCC can assign them from the
+namespace's range. Input: dict with keys "context" and "openshift".
+*/}}
+{{- define "renovate-operator.securityContext" -}}
+{{- $ctx := .context | default dict -}}
+{{- if .openshift -}}
+{{- $ctx = omit $ctx "runAsUser" "runAsGroup" "fsGroup" -}}
+{{- end -}}
+{{- if $ctx -}}
+{{- toYaml $ctx -}}
 {{- end -}}
 {{- end -}}

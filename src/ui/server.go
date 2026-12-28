@@ -38,6 +38,16 @@ type Server struct {
 	setupComplete atomic.Bool
 	features      Features
 	Router        *mux.Router
+	// extraRoutes are registered by other components (e.g. the webhook server
+	// in unified-host mode) and mounted under the base path in Run.
+	extraRoutes []func(*mux.Router)
+}
+
+// RegisterRoutes adds routes from another component to this server. They are
+// mounted under the configured base path when Run is called, next to the UI
+// and API routes, so they are reachable through the same ingress/route.
+func (s *Server) RegisterRoutes(register func(router *mux.Router)) {
+	s.extraRoutes = append(s.extraRoutes, register)
 }
 
 // Features holds the optional UI views an install turns on. Each is off in its
@@ -106,20 +116,34 @@ func (s *Server) Run() {
 
 	// When a base path is configured, all UI, API, auth and health routes are
 	// mounted under it so the operator can be co-hosted with other apps on the
-	// same hostname. The root router keeps handling the plain "/" so we can add
-	// a convenience redirect to the base path.
+	// same hostname. The root router keeps handling the plain "/" and the base
+	// path without a trailing slash, redirecting both to the base path + "/".
 	base := s.Router
 	basePath := BasePath()
 	if basePath != "" {
 		base = s.Router.PathPrefix(basePath).Subrouter()
-		s.Router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, basePath+"/", http.StatusFound)
-		}).Methods("GET")
+		redirect := func(w http.ResponseWriter, r *http.Request) {
+			target := basePath + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+		}
+		s.Router.HandleFunc("/", redirect).Methods("GET")
+		s.Router.HandleFunc(basePath, redirect).Methods("GET")
 	}
 
 	s.registerAuthRoutes(base)
 	s.registerApiV1Routes(base)
 	s.registerHealthRoutes(base)
+	for _, register := range s.extraRoutes {
+		register(base)
+		// Also keep them reachable at the root path, where they lived before
+		// they were mounted under the base path, so existing setups keep working.
+		if basePath != "" {
+			register(s.Router)
+		}
+	}
 	s.registerUiRoutes(base)
 
 	var handler http.Handler = s.Router

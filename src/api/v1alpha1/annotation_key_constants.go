@@ -42,6 +42,15 @@ const (
 	TriggerScheduleAnnotationKey = GroupName + "/schedule"
 )
 
+// WebhookAuthSecretVersionAnnotationKey records, on a RenovateProject,
+// "<uid>/<resourceVersion>" of the webhook auth Secret whose token the operator
+// last pushed to that project's repository hook. The token is write-only on
+// every platform, so a change of the Secret's version is the only drift signal
+// that survives a rotation; tracking it per project means a failed push is
+// retried for that project alone. Only Secret metadata is stored, never a value
+// derived from the token. Managed by the operator; it is not a user trigger.
+const WebhookAuthSecretVersionAnnotationKey = GroupName + "/webhook-auth-secret-version"
+
 // TokenExpiresAtAnnotationKey records an RFC3339 expiry on a Secret holding a
 // generated GitHub App token, so it can be renewed before it lapses.
 const TokenExpiresAtAnnotationKey = GroupName + "/token-expires-at"
@@ -55,3 +64,14 @@ const TriggerResyncAnnotationKey = GroupName + "/resync"
 // GitHubAppInstallationSet suspended because its installation is suspended, so
 // only that suspend is released when the installation is unsuspended.
 const SuspendedByInstallationAnnotationKey = GroupName + "/suspended-by-installation"
+
+// SharedInstallationsAnnotationKey records on a GitHubAppInstallationSet's
+// hostRules Secret which installations its tokens were minted for, as a sorted,
+// comma-separated list of id=login pairs. A different selection rebuilds the
+// Secret before its tokens expire.
+const SharedInstallationsAnnotationKey = GroupName + "/shared-installations"
+
+// UnsharedInstallationsAnnotationKey records on a hostRules Secret the selected
+// installations whose token failed to mint, in the format of
+// SharedInstallationsAnnotationKey, so every reconcile retries them.
+const UnsharedInstallationsAnnotationKey = GroupName + "/unshared-installations"

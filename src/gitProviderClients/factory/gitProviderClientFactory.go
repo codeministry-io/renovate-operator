@@ -37,10 +37,13 @@ type GitProviderClientFactory interface {
 type gitProviderClientFactory struct {
 	client client.Client
 	policy policy.Policy
+	// operator-wide trigger events for jobs that leave
+	// spec.webhook.triggerOnEvent unset
+	triggerEvents api.WebhookTriggerEvents
 }
 
-func NewGitProviderClientFactory(c client.Client, p policy.Policy) GitProviderClientFactory {
-	return &gitProviderClientFactory{client: c, policy: p}
+func NewGitProviderClientFactory(c client.Client, p policy.Policy, triggerEvents api.WebhookTriggerEvents) GitProviderClientFactory {
+	return &gitProviderClientFactory{client: c, policy: p, triggerEvents: triggerEvents}
 }
 
 // NewClientFactory creates a ClientFactory that reads platform credentials from
@@ -64,7 +67,7 @@ func (f *gitProviderClientFactory) NewClient(ctx context.Context, job *api.Renov
 		return nil, fmt.Errorf("failed to read platform token for fork filtering: %w", err)
 	}
 
-	return buildClient(platform, endpoint, token)
+	return buildClient(platform, endpoint, token, job.Spec.Webhook.TriggerEvents(f.triggerEvents))
 }
 
 func (f *gitProviderClientFactory) NewClientWithTokenRef(ctx context.Context, job *api.RenovateJob, ref *api.RenovateSecretKeyReference) (gitProviderClients.GitProviderClient, error) {
@@ -110,7 +113,7 @@ func (f *gitProviderClientFactory) NewClientWithTokenRef(ctx context.Context, jo
 		}
 	}
 
-	return buildClient(platform, endpoint, token)
+	return buildClient(platform, endpoint, token, job.Spec.Webhook.TriggerEvents(f.triggerEvents))
 }
 
 // validateEndpoint bounds the host the platform client will authenticate to. An
@@ -126,7 +129,10 @@ func (f *gitProviderClientFactory) validateEndpoint(ctx context.Context, endpoin
 	return nil
 }
 
-func buildClient(platform, endpoint, token string) (gitProviderClients.GitProviderClient, error) {
+// buildClient creates the platform client. triggerEvents are the job's
+// effective webhook trigger events; each provider derives the subscription of
+// its operator-managed hooks from them.
+func buildClient(platform, endpoint, token string, triggerEvents api.WebhookTriggerEvents) (gitProviderClients.GitProviderClient, error) {
 
 	httpClient := &http.Client{
 		Timeout:   10 * time.Second,
@@ -135,13 +141,13 @@ func buildClient(platform, endpoint, token string) (gitProviderClients.GitProvid
 
 	switch platform {
 	case "github":
-		return &githubProvider.GitHubClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &githubProvider.GitHubClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "gitlab":
-		return &gitlabProvider.GitLabClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &gitlabProvider.GitLabClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "gitea":
-		return &giteaProvider.GiteaClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &giteaProvider.GiteaClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "forgejo":
-		return &forgejoProvider.ForgejoClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &forgejoProvider.ForgejoClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "bitbucket":
 		return &bitbucketProvider.BitbucketClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
 	default:
